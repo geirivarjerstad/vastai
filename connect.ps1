@@ -22,5 +22,8 @@ Write-Host "🔗 Connecting via SSH..." -ForegroundColor Cyan
 # Get SSH URL and connect
 $sshUrl = (vastai ssh-url $instanceId).Trim()
 
+# Disable auto tmux on the remote instance
+ssh -o StrictHostKeyChecking=no -o BatchMode=yes $sshUrl "touch ~/.no_auto_tmux"
+
 # Connect using ssh-agent (no need to specify key)
 ssh -o StrictHostKeyChecking=no $sshUrl

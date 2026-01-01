@@ -70,6 +70,8 @@ Write-Host "  SSH URL: $sshUrl" -ForegroundColor Gray
 # Try to clone the repository (using ssh-agent)
 $cloneResult = & ssh -o StrictHostKeyChecking=no -o BatchMode=yes $sshUrl "cd /workspace && git clone https://github.com/jerstadgeirivar-gmail/download-models/" 2>&1
 
+
+
 if ($LASTEXITCODE -eq 0) {
     Write-Host "🎉 Instance ready! Repository cloned to /workspace/download-models" -ForegroundColor Green
 } else {
