@@ -49,8 +49,6 @@ Host vastai
   HostName $directHost
   User root
   Port $directPort
-  LocalForward 8080 localhost:8080
-  LocalForward 8188 localhost:8188
   IdentityFile C:\Users\Garg\.ssh\id_ed25519
   StrictHostKeyChecking no
 "@

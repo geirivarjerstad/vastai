@@ -1,0 +1,259 @@
+"""
+ComfyUI Model Downloader Node
+Automatically downloads missing models from the current workflow
+"""
+
+import os
+import sys
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+
+# Path to download_models.py script
+DOWNLOAD_SCRIPT = Path(__file__).parent.parent.parent.parent / "download-models" / "download_models.py"
+
+
+class WorkflowModelDownloader:
+    """
+    Downloads models from the current workflow using download_models.py
+    """
+    
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {},
+            "optional": {
+                "dry_run": ("BOOLEAN", {
+                    "default": False,
+                    "label_on": "Dry Run (Check Only)",
+                    "label_off": "Download"
+                }),
+                "skip_existing": ("BOOLEAN", {
+                    "default": True,
+                    "label_on": "Skip Existing",
+                    "label_off": "Redownload All"
+                }),
+            },
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO",
+            }
+        }
+    
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("status",)
+    FUNCTION = "download_models"
+    CATEGORY = "utils"
+    OUTPUT_NODE = True
+    
+    def download_models(self, dry_run=False, skip_existing=True, prompt=None, extra_pnginfo=None):
+        """
+        Download models from the current workflow
+        """
+        
+        # Get the workflow data from extra_pnginfo (where the actual workflow JSON is stored)
+        workflow_data = None
+        
+        if extra_pnginfo is not None and 'workflow' in extra_pnginfo:
+            workflow_data = extra_pnginfo['workflow']
+        elif prompt is not None:
+            # Fallback: build from prompt (won't have model URLs though)
+            workflow_data = self._build_workflow_from_prompt(prompt)
+        
+        if workflow_data is None:
+            return ("⚠️ No workflow data available",)
+        
+        # Create a temporary workflow file
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+            json.dump(workflow_data, f, indent=2)
+            temp_workflow_path = f.name
+        
+        try:
+            # Build command
+            cmd = [sys.executable, str(DOWNLOAD_SCRIPT), "--workflow", temp_workflow_path]
+            
+            if dry_run:
+                cmd.append("--dry-run")
+            
+            if not skip_existing:
+                cmd.append("--no-skip-existing")
+            
+            # Execute the download script
+            print(f"\n{'='*60}")
+            print(f"🔽 Workflow Model Downloader")
+            print(f"{'='*60}")
+            print(f"Running: {' '.join(cmd)}\n")
+            
+            # Run without capturing output so it streams in real-time
+            result = subprocess.run(
+                cmd,
+                cwd=str(DOWNLOAD_SCRIPT.parent)
+            )
+            
+            # Prepare status message
+            if result.returncode == 0:
+                status = "✅ Model download completed successfully"
+            else:
+                status = f"⚠️ Model download completed with errors (exit code: {result.returncode})"
+            
+            print(f"\n{'='*60}")
+            print(status)
+            print(f"{'='*60}\n")
+            
+            return (status,)
+            
+        finally:
+            # Clean up temp file
+            try:
+                os.unlink(temp_workflow_path)
+            except:
+                pass
+    
+    def _build_workflow_from_prompt(self, prompt):
+        """
+        Build a workflow structure from ComfyUI prompt format
+        Extract nodes with model information
+        """
+        nodes = []
+        
+        for node_id, node_data in prompt.items():
+            # Extract node information
+            node = {
+                "id": node_id,
+                "type": node_data.get("class_type", "Unknown"),
+                "properties": {}
+            }
+            
+            # Check if node has model information in inputs
+            inputs = node_data.get("inputs", {})
+            
+            # Look for model-related inputs that might have URLs
+            # This is where workflow metadata about models would be stored
+            # For now, we'll check if there's a _meta field with model info
+            if "_meta" in node_data:
+                meta = node_data["_meta"]
+                if "models" in meta:
+                    node["properties"]["models"] = meta["models"]
+            
+            nodes.append(node)
+        
+        # Return workflow structure
+        # Also check for subgraphs in definitions
+        workflow = {
+            "nodes": nodes,
+            "definitions": {
+                "subgraphs": []
+            }
+        }
+        
+        return workflow
+
+
+class WorkflowModelScanner:
+    """
+    Scans the current workflow and lists all models that would be downloaded
+    """
+    
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {},
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO",
+            }
+        }
+    
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("models_list",)
+    FUNCTION = "scan_models"
+    CATEGORY = "utils"
+    OUTPUT_NODE = True
+    
+    def scan_models(self, prompt=None, extra_pnginfo=None):
+        """
+        Scan workflow for model URLs without downloading
+        """
+        
+        # Get the workflow data from extra_pnginfo
+        workflow_data = None
+        
+        if extra_pnginfo is not None and 'workflow' in extra_pnginfo:
+            workflow_data = extra_pnginfo['workflow']
+        elif prompt is not None:
+            # Fallback: build from prompt (won't have model URLs though)
+            workflow_data = self._build_workflow_from_prompt(prompt)
+        
+        if workflow_data is None:
+            return ("⚠️ No workflow data available",)
+        
+        # Create a temporary workflow file
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+            json.dump(workflow_data, f, indent=2)
+            temp_workflow_path = f.name
+        
+        try:
+            # Build command with dry-run
+            cmd = [sys.executable, str(DOWNLOAD_SCRIPT), "--workflow", temp_workflow_path, "--dry-run"]
+            
+            # Execute the download script in dry-run mode
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                cwd=str(DOWNLOAD_SCRIPT.parent)
+            )
+            
+            # Return the output
+            output = result.stdout if result.stdout else "No models found"
+            
+            return (output,)
+            
+        finally:
+            # Clean up temp file
+            try:
+                os.unlink(temp_workflow_path)
+            except:
+                pass
+    
+    def _build_workflow_from_prompt(self, prompt):
+        """Build workflow structure from prompt (same as WorkflowModelDownloader)"""
+        nodes = []
+        
+        for node_id, node_data in prompt.items():
+            node = {
+                "id": node_id,
+                "type": node_data.get("class_type", "Unknown"),
+                "properties": {}
+            }
+            
+            inputs = node_data.get("inputs", {})
+            
+            if "_meta" in node_data:
+                meta = node_data["_meta"]
+                if "models" in meta:
+                    node["properties"]["models"] = meta["models"]
+            
+            nodes.append(node)
+        
+        workflow = {
+            "nodes": nodes,
+            "definitions": {
+                "subgraphs": []
+            }
+        }
+        
+        return workflow
+
+
+# Node registration
+NODE_CLASS_MAPPINGS = {
+    "WorkflowModelDownloader": WorkflowModelDownloader,
+    "WorkflowModelScanner": WorkflowModelScanner,
+}
+
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "WorkflowModelDownloader": "📥 Download Workflow Models",
+    "WorkflowModelScanner": "🔍 Scan Workflow Models",
+}
